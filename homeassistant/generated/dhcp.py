@@ -1717,6 +1717,14 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     },
     {
         "domain": "wiz",
+        "macaddress": "CC4085*",
+    },
+    {
+        "domain": "wiz",
+        "macaddress": "9877D5*",
+    },
+    {
+        "domain": "wiz",
         "hostname": "wiz_*",
     },
     {

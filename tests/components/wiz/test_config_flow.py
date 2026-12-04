@@ -4,11 +4,16 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant import config_entries
 from homeassistant.components import wiz
-from homeassistant.components.wiz.const import DOMAIN
+from homeassistant.components.wiz.const import (
+    CONF_HOME_ID,
+    CONF_LOCAL_INTEGRATION,
+    DOMAIN,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -17,6 +22,8 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from . import (
     FAKE_DIMMABLE_BULB,
+    FAKE_EXPORT,
+    FAKE_EXPORT_URL,
     FAKE_EXTENDED_WHITE_RANGE,
     FAKE_IP,
     FAKE_MAC,
@@ -28,6 +35,7 @@ from . import (
     _mocked_wizlight,
     _patch_discovery,
     _patch_wizlight,
+    async_init_user_device_form,
     async_setup_integration,
 )
 
@@ -48,9 +56,7 @@ async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
     bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
     # Patch functions
@@ -83,9 +89,7 @@ async def test_form(hass: HomeAssistant) -> None:
 
 async def test_user_flow_enters_dns_name(hass: HomeAssistant) -> None:
     """Test we reject dns names and want ips."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
@@ -136,9 +140,7 @@ async def test_user_form_exceptions(
     hass: HomeAssistant, side_effect: type[Exception], error_base: str
 ) -> None:
     """Test all user exceptions in the flow."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
 
     bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
     bulb.get_bulbtype = AsyncMock(side_effect=side_effect)
@@ -176,9 +178,7 @@ async def test_form_updates_unique_id(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     with _patch_wizlight():
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -289,7 +289,7 @@ async def test_discovered_by_dhcp_or_integration_discovery(
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.FORM
+    assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "discovery_confirm"
     bulb.async_close.assert_awaited_once()
 
@@ -307,7 +307,7 @@ async def test_discovered_by_dhcp_or_integration_discovery(
     ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            {},
+            {"next_step_id": "discovery_confirm_device"},
         )
         await hass.async_block_till_done()
 
@@ -382,12 +382,10 @@ async def test_discovered_by_dhcp_or_integration_discovery_avoid_waiting_for_ret
 
 async def test_setup_via_discovery(hass: HomeAssistant) -> None:
     """Test setting up via discovery."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "device"
     assert not result["errors"]
 
     with _patch_discovery():
@@ -399,11 +397,9 @@ async def test_setup_via_discovery(hass: HomeAssistant) -> None:
     assert not result2["errors"]
 
     # test we can try again
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "device"
     assert not result["errors"]
 
     with _patch_discovery():
@@ -442,11 +438,9 @@ async def test_setup_via_discovery(hass: HomeAssistant) -> None:
     bulb.async_close.assert_awaited_once()
 
     # ignore configured devices
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "device"
     assert not result["errors"]
 
     with _patch_discovery():
@@ -459,12 +453,10 @@ async def test_setup_via_discovery(hass: HomeAssistant) -> None:
 
 async def test_setup_via_discovery_cannot_connect(hass: HomeAssistant) -> None:
     """Test setting up via discovery and we fail to connect to the discovered device."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "device"
     assert not result["errors"]
 
     with _patch_discovery():
@@ -494,12 +486,10 @@ async def test_setup_via_discovery_cannot_connect(hass: HomeAssistant) -> None:
 
 async def test_setup_via_discovery_exception_finds_nothing(hass: HomeAssistant) -> None:
     """Test we do not find anything if discovery throws."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_init_user_device_form(hass)
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "device"
     assert not result["errors"]
 
     with patch(
@@ -527,7 +517,7 @@ async def test_discovery_with_firmware_update(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.FORM
+    assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "discovery_confirm"
 
     # In between discovery and when the user clicks to set it up the firmware
@@ -550,7 +540,7 @@ async def test_discovery_with_firmware_update(hass: HomeAssistant) -> None:
     ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            {},
+            {"next_step_id": "discovery_confirm_device"},
         )
         await hass.async_block_till_done()
 
@@ -611,10 +601,8 @@ async def test_flow_replace_ignored_device(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
     # Patch discovery to find the same ignored device
+    result = await async_init_user_device_form(hass)
     with _patch_discovery(), _patch_wizlight():
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.FORM
@@ -767,3 +755,132 @@ async def test_reconfigure_flow_unique_id_mismatch(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert entry.data == TEST_CONNECTION
+
+
+async def test_user_menu(hass: HomeAssistant) -> None:
+    """The user step offers importing a link or setting up one device."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert set(result["menu_options"]) == {"link", "device"}
+
+
+async def test_link_import(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Importing the home export link creates a home-level entry."""
+    aioclient_mock.get(FAKE_EXPORT_URL, json=FAKE_EXPORT)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "link"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link"
+
+    with (
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=True),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": FAKE_EXPORT_URL}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "WiZ Home (Test Home)"
+    assert result["data"] == {CONF_LOCAL_INTEGRATION: True, CONF_HOME_ID: 123456}
+    assert result["result"].unique_id == "home_123456"
+
+
+@pytest.mark.parametrize(
+    "mock",
+    [
+        {"status": 404},
+        {"json": {"not": "an export"}},
+    ],
+)
+async def test_link_import_bad_link(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock: dict
+) -> None:
+    """A link that cannot be fetched or parsed shows an error."""
+    aioclient_mock.get(FAKE_EXPORT_URL, **mock)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "link"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": FAKE_EXPORT_URL}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link"
+    assert result["errors"] == {"base": "cannot_fetch"}
+
+
+async def test_reconfigure_link(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A home entry can be refreshed by re-pasting a link."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="home_123456",
+        data={CONF_LOCAL_INTEGRATION: True, CONF_HOME_ID: 123456},
+    )
+    entry.add_to_hass(hass)
+    aioclient_mock.get(FAKE_EXPORT_URL, json=FAKE_EXPORT)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_link"
+
+    with (
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=True),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": FAKE_EXPORT_URL}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_discovery_offers_import(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A discovered bulb can lead to importing the whole home instead."""
+    aioclient_mock.get(FAKE_EXPORT_URL, json=FAKE_EXPORT)
+    with _patch_wizlight():
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+            data=INTEGRATION_DISCOVERY,
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "discovery_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "link"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link"
+
+    with (
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=True),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": FAKE_EXPORT_URL}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "WiZ Home (Test Home)"
+    assert result["result"].unique_id == "home_123456"

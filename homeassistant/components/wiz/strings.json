@@ -9,6 +9,7 @@
     "error": {
       "bulb_time_out": "Cannot connect to the bulb. Maybe the bulb is offline or a wrong IP was entered. Please turn on the light and try again!",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "cannot_fetch": "Could not fetch or read that link. Generate a fresh one in the WiZ app, as links expire after 15 minutes.",
       "no_ip": "Not a valid IP address.",
       "no_wiz_light": "The bulb cannot be connected via WiZ integration.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
@@ -16,7 +17,11 @@
     "flow_title": "{name} ({host})",
     "step": {
       "discovery_confirm": {
-        "description": "Do you want to set up {name} ({host})?"
+        "description": "Found {name} ({host}). Set up just this device, or import your whole home from the WiZ app.",
+        "menu_options": {
+          "discovery_confirm_device": "Set up this device",
+          "link": "Import from the WiZ app"
+        }
       },
       "pick_device": {
         "data": {
@@ -28,7 +33,26 @@
           "host": "[%key:common::config_flow::data::ip%]"
         }
       },
+      "reconfigure_link": {
+        "data": {
+          "url": "Link (URL)"
+        },
+        "description": "Paste a fresh link from the WiZ app (Settings > Integrations > Local integrations) to refresh your home's names, rooms, groups, and signing key."
+      },
       "user": {
+        "description": "Import your whole home from the WiZ app (device names, rooms, groups, and the signing key), or set up a single device by IP address or discovery.",
+        "menu_options": {
+          "link": "Import from the WiZ app",
+          "device": "Set up a single device"
+        }
+      },
+      "link": {
+        "data": {
+          "url": "Link (URL)"
+        },
+        "description": "In the WiZ app, go to Settings > Integrations > Local integrations and get the link. Accept the terms, then paste the link here. It imports your home's signing key and your devices' names, rooms, and groups."
+      },
+      "device": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]"
         },
@@ -44,6 +68,16 @@
       "effect_speed": {
         "name": "Effect speed"
       }
+    }
+  },
+  "issues": {
+    "devices_not_found": {
+      "title": "Some WiZ devices were not found",
+      "description": "{count} imported WiZ device(s) were not found on the network, so they were not added. Make sure they are powered on and connected to the same network, then reload the WiZ home entry or import the link again."
+    },
+    "signing_required": {
+      "title": "WiZ devices require verified local control",
+      "description": "One or more WiZ devices rejected local control because this home only allows verified (signed) commands. To fix this, either import your home's signing key into Home Assistant, or allow all local control in the WiZ app's security settings. To import the key, add the WiZ integration and choose to import from the WiZ app, then paste the link from the WiZ app (Settings > Integrations > Local integrations). If you already imported a link, import a fresh one, as the key may have changed."
     }
   },
   "exceptions": {

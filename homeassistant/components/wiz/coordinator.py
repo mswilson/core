@@ -6,17 +6,48 @@ import logging
 from typing import override
 
 from pywizlight import wizlight
+from pywizlight.exceptions import WizLightConnectionError
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, WIZ_EXCEPTIONS
+from .const import DOMAIN, ISSUE_SIGNING_REQUIRED, SIGNING_ERROR_CODES, WIZ_EXCEPTIONS
 
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_REFRESH_DELAY = 0.35
+
+
+@callback
+def async_report_signing_error(hass: HomeAssistant, err: Exception) -> bool:
+    """Raise a repair if ``err`` is a "home requires signed control" rejection.
+
+    Firmware returns -32602 (unsigned) or -32605 (bad signature) when the
+    home's security level only allows verified local control. Returns whether
+    the error was such a rejection.
+    """
+    if not isinstance(err, WizLightConnectionError) or not any(
+        str(code) in str(err) for code in SIGNING_ERROR_CODES
+    ):
+        return False
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_SIGNING_REQUIRED,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_SIGNING_REQUIRED,
+    )
+    return True
+
+
+@callback
+def async_clear_signing_issue(hass: HomeAssistant) -> None:
+    """Clear the signing repair once signed/allowed control works again."""
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_SIGNING_REQUIRED)
 
 
 type WizConfigEntry = ConfigEntry[WizData]
@@ -65,11 +96,14 @@ class WizCoordinator(DataUpdateCoordinator[float | None]):
             await self._bulb.updateState()
             if self._bulb.power_monitoring is not False:
                 power: float | None = await self._bulb.get_power()
+                async_clear_signing_issue(self.hass)
                 return power
         except WIZ_EXCEPTIONS as ex:
+            async_report_signing_error(self.hass, ex)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
                 translation_placeholders={"ip_address": ip_address},
             ) from ex
+        async_clear_signing_issue(self.hass)
         return None

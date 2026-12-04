@@ -12,9 +12,11 @@ from pywizlight import SCENES, BulbType, PilotParser, wizlight
 from pywizlight.bulblibrary import BulbClass, Features, KelvinRange
 from pywizlight.discovery import DiscoveredBulb
 
+from homeassistant import config_entries
 from homeassistant.components.wiz.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
 FAKE_STATE = PilotParser(
     {
@@ -338,3 +340,58 @@ async def async_push_update(
     device.status = params.get("state")
     device.push_callback(device.state)
     await hass.async_block_till_done()
+
+
+# --- Local-integration ("Local control for third parties") helpers ---
+
+FAKE_SIGNING_KEY = "c3a1991ce22e769ea40b8e3e32f704d6"
+FAKE_EXPORT_URL = "https://wiz-s3-local-integration-prd-artifacts.example/home.json"
+# A minimal home export matching the app's JSON schema.
+FAKE_EXPORT = {
+    "name": "Test Home",
+    "home_id": 123456,
+    "region": "eu",
+    "udp_signing_key": FAKE_SIGNING_KEY,
+    "rooms": [
+        {"room_id": 1, "name": "Kitchen", "type": "kitchen"},
+        {"room_id": 2, "name": "Bedroom", "type": "bedroom"},
+    ],
+    "groups": [{"group_id": 10, "room_id": 1, "name": "Counter"}],
+    "devices": [
+        {
+            "device_id": 1,
+            "type": "light",
+            "room_id": 1,
+            "group_id": 10,
+            "name": "Counter Left",
+            "mac_address": "a8bb50111111",
+            "fw_version": "1.38.0",
+        },
+        {
+            "device_id": 2,
+            "type": "light",
+            "room_id": 2,
+            "group_id": None,
+            "name": "Bedside",
+            "mac_address": "a8bb50222222",
+            "fw_version": "1.38.0",
+        },
+    ],
+}
+
+
+async def async_init_user_device_form(
+    hass: HomeAssistant,
+) -> config_entries.ConfigFlowResult:
+    """Start a user flow and advance the menu to the single-device step.
+
+    The user step is a menu (import a link vs. set up one device); existing
+    device/discovery setup lives behind the ``device`` menu option.
+    """
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "device"}
+    )

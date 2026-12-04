@@ -20,7 +20,12 @@ from homeassistant.helpers.entity import Entity, ToggleEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import WizCoordinator, WizData
+from .coordinator import (
+    WizCoordinator,
+    WizData,
+    async_clear_signing_issue,
+    async_report_signing_error,
+)
 
 
 def get_wiz_state(device: wizlight) -> PilotParser | None:
@@ -90,9 +95,14 @@ def wiz_exception_handler[_WizEntityT: WizEntity, **_P](
                 translation_domain=DOMAIN, translation_key="not_supported"
             ) from err
         except WizLightConnectionError as err:
+            # A home that only allows verified control rejects our command
+            # (unsigned or wrongly signed) -> guide the user via a repair.
+            async_report_signing_error(self.hass, err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="communication_error"
             ) from err
+        else:
+            async_clear_signing_issue(self.hass)
 
     return wrapper
 
