@@ -19,5 +19,8 @@ async def async_get_config_entry_diagnostics(
             "title": entry.title,
             "data": dict(entry.data),
         },
-        "data": async_redact_data(entry.runtime_data.bulb.diagnostics, TO_REDACT),
+        "data": [
+            async_redact_data(wiz_data.bulb.diagnostics, TO_REDACT)
+            for wiz_data in entry.runtime_data
+        ],
     }

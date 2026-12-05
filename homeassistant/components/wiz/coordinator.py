@@ -50,16 +50,19 @@ def async_clear_signing_issue(hass: HomeAssistant) -> None:
     ir.async_delete_issue(hass, DOMAIN, ISSUE_SIGNING_REQUIRED)
 
 
-type WizConfigEntry = ConfigEntry[WizData]
+# A config entry owns one bulb (standalone IP/discovery setup) or many bulbs
+# (an imported home that acts as a hub); its runtime data is one WizData each.
+type WizConfigEntry = ConfigEntry[list[WizData]]
 
 
 @dataclass
 class WizData:
-    """Data for the wiz integration."""
+    """Data for a single WiZ bulb."""
 
     coordinator: WizCoordinator
     bulb: wizlight
     scenes: list
+    name: str
 
 
 class WizCoordinator(DataUpdateCoordinator[float | None]):

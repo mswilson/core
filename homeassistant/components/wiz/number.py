@@ -100,9 +100,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up the wiz speed number."""
     async_add_entities(
-        WizSpeedNumber(entry.runtime_data, entry.title, description)
+        WizSpeedNumber(wiz_data, wiz_data.name, description)
+        for wiz_data in entry.runtime_data
         for description in NUMBERS
-        if _supports_number_description(entry.runtime_data.bulb, description)
+        if _supports_number_description(wiz_data.bulb, description)
     )
 
 

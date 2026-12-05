@@ -11,8 +11,8 @@ from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 from homeassistant.components import onboarding
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST
-from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.util.network import is_ip_address
 
@@ -74,8 +74,40 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         mac = device.mac_address
         await self.async_set_unique_id(mac)
         self._abort_if_unique_id_configured(updates={CONF_HOST: ip_address})
+        if self._async_abort_if_in_home(mac):
+            return self.async_abort(reason="already_configured")
         await self._async_connect_discovered_or_abort()
         return await self.async_step_discovery_confirm()
+
+    def _async_abort_if_in_home(self, mac: str) -> bool:
+        """Return True if this bulb is owned by an imported home.
+
+        The home hub entry owns its bulbs, so a discovered bulb that belongs to
+        one must not prompt a separate card. If the bulb isn't set up yet (e.g.
+        it was offline when the home was set up), reload the home so it picks
+        the bulb up now that it is reachable.
+        """
+        local = self._async_local_integration()
+        norm = normalize_mac(mac)
+        if norm not in local.devices:
+            return False
+        home_entry = next(
+            (
+                entry
+                for entry in self._async_current_entries(include_ignore=False)
+                if entry.data.get(CONF_LOCAL_INTEGRATION)
+                and entry.data.get(CONF_HOME_ID) == local.data.get("home_id")
+            ),
+            None,
+        )
+        if home_entry is None:
+            return False
+        device = dr.async_get(self.hass).async_get_device_by_connection(
+            (dr.CONNECTION_NETWORK_MAC, norm), home_entry.entry_id
+        )
+        if device is None:
+            self.hass.config_entries.async_schedule_reload(home_entry.entry_id)
+        return True
 
     async def _async_connect_discovered_or_abort(self) -> None:
         """Connect to the device and verify its responding."""
@@ -183,10 +215,10 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_link(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Import the WiZ app's "local control for third parties" export link.
+        """Import the WiZ app's "Local integrations" export link.
 
-        Creates a single home-level entry carrying the udp_signing_key + the
-        names/rooms/groups, which the per-bulb entries then consume by MAC.
+        Creates a single home hub entry carrying the udp_signing_key + the
+        names/rooms/groups; its setup owns every imported bulb by MAC.
         """
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -199,9 +231,6 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 home_id = data.get("home_id")
                 await self.async_set_unique_id(f"home_{home_id}")
-                # Existing bulb entries must reload to pick up the key/metadata;
-                # the home entry's setup then auto-creates the rest (by MAC).
-                self._async_reload_bulb_entries()
                 self._abort_if_unique_id_configured(
                     updates={CONF_LOCAL_INTEGRATION: True, CONF_HOME_ID: home_id}
                 )
@@ -219,38 +248,13 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the shared LocalIntegration, creating it if needed.
 
         Importing through the shared instance (not a throwaway) updates the
-        in-memory key/metadata that already-configured bulb entries read.
+        in-memory key/metadata the home entry's setup reads.
         """
         store = self.hass.data.setdefault(DOMAIN, {})
         local = store.get(DATA_LOCAL_INTEGRATION)
         if local is None:
             local = store[DATA_LOCAL_INTEGRATION] = LocalIntegration(self.hass)
         return local
-
-    async def async_step_local_device(
-        self, discovery_info: dict[str, Any]
-    ) -> ConfigFlowResult:
-        """Auto-create a bulb entry from the home export (no confirmation).
-
-        Started as a sub-flow by the home entry's reconcile once a MAC has been
-        resolved to an IP; pre-seeded with the user's friendly name.
-        """
-        mac = normalize_mac(discovery_info["mac_address"])
-        await self.async_set_unique_id(mac)
-        self._abort_if_unique_id_configured(
-            updates={CONF_HOST: discovery_info["ip_address"]}
-        )
-        name = discovery_info.get("name") or f"{DEFAULT_NAME} {_short_mac(mac)}"
-        return self.async_create_entry(
-            title=name, data={CONF_HOST: discovery_info["ip_address"]}
-        )
-
-    @callback
-    def _async_reload_bulb_entries(self) -> None:
-        """Reload per-bulb entries so they re-read the signing key/metadata."""
-        for entry in self._async_current_entries(include_ignore=False):
-            if not entry.data.get(CONF_LOCAL_INTEGRATION):
-                self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
     async def async_step_device(
         self, user_input: dict[str, Any] | None = None
@@ -315,12 +319,15 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure_link(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Refresh the home-level export by re-pasting a new link."""
+        """Refresh the home export by re-pasting a new link.
+
+        Reloading the home entry re-resolves and sets up any changed bulbs.
+        """
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                data = await LocalIntegration(self.hass).async_import_url(
+                data = await self._async_local_integration().async_import_url(
                     user_input[CONF_URL]
                 )
             except LocalIntegrationError:
@@ -328,7 +335,6 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(f"home_{data.get('home_id')}")
                 self._abort_if_unique_id_mismatch()
-                self._async_reload_bulb_entries()
                 return self.async_update_reload_and_abort(
                     reconfigure_entry,
                     data_updates={CONF_HOME_ID: data.get("home_id")},

@@ -25,7 +25,11 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.util.dt import utcnow
 
 from . import (
@@ -120,11 +124,9 @@ async def test_reload_on_title_change(hass: HomeAssistant) -> None:
     )
 
 
-async def test_home_entry_auto_creates_devices(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """A home (link) entry auto-creates a bulb entry per device found on the LAN."""
-    export = {
+def _home_export(*macs: str) -> dict:
+    """Build a minimal home export owning the given MACs."""
+    return {
         "name": "Test Home",
         "home_id": 777,
         "udp_signing_key": FAKE_SIGNING_KEY,
@@ -134,26 +136,22 @@ async def test_home_entry_auto_creates_devices(
             {
                 "room_id": 1,
                 "group_id": None,
-                "name": "Den Lamp",
-                "mac_address": FAKE_MAC,
-            },
-            {
-                "room_id": 1,
-                "group_id": None,
-                "name": "Gone",
-                "mac_address": "ffffffffffff",
-            },
+                "name": f"Bulb {mac[-4:]}",
+                "mac_address": mac,
+            }
+            for mac in macs
         ],
     }
-    aioclient_mock.get(FAKE_EXPORT_URL, json=export)
 
+
+async def _setup_home(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """Import the export and set up the home hub entry with one reachable bulb."""
     home = MockConfigEntry(
         domain=DOMAIN,
         unique_id="home_777",
         data={CONF_LOCAL_INTEGRATION: True, CONF_HOME_ID: 777},
     )
     home.add_to_hass(hass)
-
     bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
     with (
         _patch_wizlight(device=bulb),
@@ -163,34 +161,82 @@ async def test_home_entry_auto_creates_devices(
             return_value={FAKE_MAC: FAKE_IP},
         ),
     ):
-        # Seed the persisted export the reconcile reads, then set the home entry up.
         await LocalIntegration(hass).async_import_url(FAKE_EXPORT_URL)
         await hass.config_entries.async_setup(home.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    bulb_entries = [
-        entry
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if not entry.data.get(CONF_LOCAL_INTEGRATION)
-    ]
-    assert len(bulb_entries) == 1
-    assert bulb_entries[0].unique_id == FAKE_MAC
-    assert bulb_entries[0].data[CONF_HOST] == FAKE_IP
 
-    # The bulb is modeled as a member of the home hub device.
+async def test_home_entry_owns_bulbs(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A home entry owns its bulbs as devices nested under the hub (no sub-entries)."""
+    # One reachable bulb (FAKE_MAC) and one offline device.
+    aioclient_mock.get(FAKE_EXPORT_URL, json=_home_export(FAKE_MAC, "ffffffffffff"))
+    await _setup_home(hass, aioclient_mock)
+
+    # The home entry is the only config entry; it owns everything.
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    home = entries[0]
+
     dev_reg = dr.async_get(hass)
-    home_device = dev_reg.async_get_device_by_identifier(
-        (DOMAIN, "home_777"), home.entry_id
-    )
-    assert home_device is not None
+    hub = dev_reg.async_get_device_by_identifier((DOMAIN, "home_777"), home.entry_id)
+    assert hub is not None
     bulb_device = dev_reg.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, FAKE_MAC), bulb_entries[0].entry_id
+        (dr.CONNECTION_NETWORK_MAC, FAKE_MAC), home.entry_id
     )
     assert bulb_device is not None
-    assert bulb_device.via_device_id == home_device.id
+    assert bulb_device.via_device_id == hub.id
 
-    # The device we could not find on the network is surfaced as a repair.
+    # The bulb's entities belong to the home entry.
+    ent_reg = er.async_get(hass)
+    assert ent_reg.async_get_entity_id("light", DOMAIN, FAKE_MAC) is not None
+
+    # The offline device is surfaced as a repair.
     assert ir.async_get(hass).async_get_issue(DOMAIN, "devices_not_found") is not None
+
+
+async def test_migrate_per_bulb_entry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A legacy per-bulb entry is reparented into the home hub, preserving ids."""
+    aioclient_mock.get(FAKE_EXPORT_URL, json=_home_export(FAKE_MAC))
+
+    # Legacy per-bulb entry with an existing device + light entity.
+    legacy = MockConfigEntry(
+        domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: FAKE_IP}, title="Den Lamp"
+    )
+    legacy.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    legacy_device = dev_reg.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, FAKE_MAC)},
+        name="Den Lamp",
+    )
+    legacy_entity = ent_reg.async_get_or_create(
+        "light", DOMAIN, FAKE_MAC, config_entry=legacy, device_id=legacy_device.id
+    )
+    device_id = legacy_device.id
+    entity_id = legacy_entity.entity_id
+
+    await _setup_home(hass, aioclient_mock)
+
+    # The legacy entry is gone; the home entry is the only one left.
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    home = entries[0]
+    assert home.data.get(CONF_LOCAL_INTEGRATION)
+
+    # Device and entity are preserved (same ids), now owned by the home entry.
+    migrated = dev_reg.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, FAKE_MAC), home.entry_id
+    )
+    assert migrated is not None
+    assert migrated.id == device_id
+    assert migrated.config_entry_id == home.entry_id
+    assert ent_reg.async_get(entity_id) is not None
+    assert ent_reg.async_get(entity_id).config_entry_id == home.entry_id
 
 
 def _signing_error(code: int) -> WizLightConnectionError:

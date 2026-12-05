@@ -31,8 +31,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WiZ Platform from config_flow."""
-    if entry.runtime_data.bulb.bulbtype.features.fan:
-        async_add_entities([WizFanEntity(entry.runtime_data, entry.title)])
+    async_add_entities(
+        WizFanEntity(wiz_data, wiz_data.name)
+        for wiz_data in entry.runtime_data
+        if wiz_data.bulb.bulbtype.features.fan
+    )
 
 
 class WizFanEntity(WizEntity, FanEntity):

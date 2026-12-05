@@ -47,17 +47,16 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the wiz sensor."""
-    entities = [
-        WizSensor(entry.runtime_data, entry.title, description)
-        for description in SENSORS
-    ]
-    if entry.runtime_data.coordinator.data is not None:
+    entities: list[WizSensor] = []
+    for wiz_data in entry.runtime_data:
         entities.extend(
-            [
-                WizPowerSensor(entry.runtime_data, entry.title, description)
-                for description in POWER_SENSORS
-            ]
+            WizSensor(wiz_data, wiz_data.name, description) for description in SENSORS
         )
+        if wiz_data.coordinator.data is not None:
+            entities.extend(
+                WizPowerSensor(wiz_data, wiz_data.name, description)
+                for description in POWER_SENSORS
+            )
     async_add_entities(entities)
 
 

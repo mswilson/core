@@ -12,8 +12,10 @@ from homeassistant.components import wiz
 from homeassistant.components.wiz.const import (
     CONF_HOME_ID,
     CONF_LOCAL_INTEGRATION,
+    DATA_LOCAL_INTEGRATION,
     DOMAIN,
 )
+from homeassistant.components.wiz.local_integration import LocalIntegration
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -884,3 +886,38 @@ async def test_discovery_offers_import(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "WiZ Home (Test Home)"
     assert result["result"].unique_id == "home_123456"
+
+
+async def test_discovery_deferred_to_home(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A discovered bulb owned by an imported home does not prompt a card."""
+    aioclient_mock.get(FAKE_EXPORT_URL, json=FAKE_EXPORT)
+    # async_setup populates this shared instance in real use.
+    local = LocalIntegration(hass)
+    await local.async_import_url(FAKE_EXPORT_URL)
+    hass.data.setdefault(DOMAIN, {})[DATA_LOCAL_INTEGRATION] = local
+    home = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="home_123456",
+        data={CONF_LOCAL_INTEGRATION: True, CONF_HOME_ID: 123456},
+    )
+    home.add_to_hass(hass)
+
+    # A device from the export (see FAKE_EXPORT) is discovered on the network.
+    # The home hub owns it, so the flow aborts (no card); it schedules a home
+    # reload to pick the bulb up, which we let run harmlessly.
+    with (
+        _patch_discovery(),
+        _patch_wizlight(),
+        patch("homeassistant.components.wiz.async_resolve_macs", return_value={}),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+            data={"ip_address": FAKE_IP, "mac_address": "a8bb50111111"},
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

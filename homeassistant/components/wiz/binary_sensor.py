@@ -26,36 +26,42 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WiZ binary sensor platform."""
-    mac = entry.runtime_data.bulb.mac
-
-    if er.async_get(hass).async_get_entity_id(
-        Platform.BINARY_SENSOR, DOMAIN, OCCUPANCY_UNIQUE_ID.format(mac)
-    ):
-        async_add_entities([WizOccupancyEntity(entry.runtime_data, entry.title)])
-        return
-
-    cancel_dispatcher: Callable[[], None] | None = None
+    ent_reg = er.async_get(hass)
 
     @callback
-    def _async_add_occupancy_sensor() -> None:
-        nonlocal cancel_dispatcher
-        assert cancel_dispatcher is not None
-        cancel_dispatcher()
-        cancel_dispatcher = None
-        async_add_entities([WizOccupancyEntity(entry.runtime_data, entry.title)])
+    def _setup_bulb(wiz_data: WizData) -> None:
+        mac = wiz_data.bulb.mac
+        if ent_reg.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, OCCUPANCY_UNIQUE_ID.format(mac)
+        ):
+            async_add_entities([WizOccupancyEntity(wiz_data, wiz_data.name)])
+            return
 
-    cancel_dispatcher = async_dispatcher_connect(
-        hass, SIGNAL_WIZ_PIR.format(mac), _async_add_occupancy_sensor
-    )
+        cancel_dispatcher: Callable[[], None] | None = None
 
-    @callback
-    def _async_cancel_dispatcher() -> None:
-        nonlocal cancel_dispatcher
-        if cancel_dispatcher is not None:
+        @callback
+        def _async_add_occupancy_sensor() -> None:
+            nonlocal cancel_dispatcher
+            assert cancel_dispatcher is not None
             cancel_dispatcher()
             cancel_dispatcher = None
+            async_add_entities([WizOccupancyEntity(wiz_data, wiz_data.name)])
 
-    entry.async_on_unload(_async_cancel_dispatcher)
+        cancel_dispatcher = async_dispatcher_connect(
+            hass, SIGNAL_WIZ_PIR.format(mac), _async_add_occupancy_sensor
+        )
+
+        @callback
+        def _async_cancel_dispatcher() -> None:
+            nonlocal cancel_dispatcher
+            if cancel_dispatcher is not None:
+                cancel_dispatcher()
+                cancel_dispatcher = None
+
+        entry.async_on_unload(_async_cancel_dispatcher)
+
+    for wiz_data in entry.runtime_data:
+        _setup_bulb(wiz_data)
 
 
 class WizOccupancyEntity(WizEntity, BinarySensorEntity):
