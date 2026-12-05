@@ -62,6 +62,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 ISSUE_DEVICES_NOT_FOUND = "devices_not_found"
 
+# Pilot fields that change on every heartbeat but are not rendered state; a push
+# that only touches these should not re-notify entities.
+_VOLATILE_PILOT_FIELDS = frozenset({"ts", "sigTs", "rssi", "mqttCd", "src", "devices"})
+
 
 async def async_setup(hass: HomeAssistant, hass_config: ConfigType) -> bool:
     """Set up the wiz integration."""
@@ -146,19 +150,32 @@ async def _async_setup_bulb(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown_on_stop)
     )
 
+    last_significant: dict[str, Any] | None = None
+
     @callback
     def _async_push_update(states: list[PilotParser | None]) -> None:
-        """Receive a push update."""
-        _LOGGER.debug(
-            "%s: Got push update: %s",
-            bulb.mac,
-            [state.pilotResult if state else None for state in states],
-        )
-        coordinator.async_set_updated_data(coordinator.data)
-        if (state := states[0] if states else None) and (
-            state.get_source() in OCCUPANCY_SOURCES
-        ):
+        """Receive a push update.
+
+        Bulbs heartbeat continuously; only notify entities when the rendered
+        state actually changes, so a home of dozens of bulbs does not churn the
+        event loop (and jitter command sends) on every keep-alive.
+        """
+        nonlocal last_significant
+        state = states[0] if states else None
+        if state is None:
+            return
+        if state.get_source() in OCCUPANCY_SOURCES:
             async_dispatcher_send(hass, SIGNAL_WIZ_PIR.format(bulb.mac))
+        significant = {
+            key: value
+            for key, value in state.pilotResult.items()
+            if key not in _VOLATILE_PILOT_FIELDS
+        }
+        if significant == last_significant:
+            return
+        last_significant = significant
+        _LOGGER.debug("%s: state changed: %s", bulb.mac, state.pilotResult)
+        coordinator.async_set_updated_data(coordinator.data)
 
     await bulb.start_push(_async_push_update)
     bulb.set_discovery_callback(lambda bulb: async_trigger_discovery(hass, [bulb]))

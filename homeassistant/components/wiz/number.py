@@ -143,4 +143,5 @@ class WizSpeedNumber(WizEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Set the speed value."""
         await self.entity_description.set_value_fn(self._device, int(value))
-        await self.coordinator.async_request_refresh()
+        self._attr_native_value = float(value)
+        self.async_write_ha_state()

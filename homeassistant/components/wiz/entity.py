@@ -121,4 +121,8 @@ class WizToggleEntity(WizEntity, ToggleEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the device to turn off."""
         await self._device.turn_off()
-        await self.coordinator.async_request_refresh()
+        # Optimistic: WiZ is local_push, the bulb reports the new state. Avoid a
+        # follow-up getPilot per bulb, which floods the network when a whole
+        # area is switched at once.
+        self._attr_is_on = False
+        self.async_write_ha_state()

@@ -98,7 +98,6 @@ class WizFanEntity(WizEntity, FanEntity):
         """Set the preset mode of the fan."""
         # preset_mode == PRESET_MODE_BREEZE
         await self._device.fan_set_state(mode=2)
-        await self.coordinator.async_request_refresh()
 
     @override
     @wiz_exception_handler
@@ -110,7 +109,6 @@ class WizFanEntity(WizEntity, FanEntity):
 
         speed = math.ceil(percentage_to_ranged_value((1, self.speed_count), percentage))
         await self._device.fan_set_state(mode=1, speed=speed)
-        await self.coordinator.async_request_refresh()
 
     @override
     @wiz_exception_handler
@@ -134,14 +132,16 @@ class WizFanEntity(WizEntity, FanEntity):
             if mode is None:
                 mode = 1
         await self._device.fan_turn_on(mode=mode, speed=speed)
-        await self.coordinator.async_request_refresh()
+        self._attr_is_on = True
+        self.async_write_ha_state()
 
     @override
     @wiz_exception_handler
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the fan."""
         await self._device.fan_turn_off(**kwargs)
-        await self.coordinator.async_request_refresh()
+        self._attr_is_on = False
+        self.async_write_ha_state()
 
     @override
     @wiz_exception_handler
@@ -149,4 +149,3 @@ class WizFanEntity(WizEntity, FanEntity):
         """Set the direction of the fan."""
         reverse = 1 if direction == DIRECTION_REVERSE else 0
         await self._device.fan_set_state(reverse=reverse)
-        await self.coordinator.async_request_refresh()

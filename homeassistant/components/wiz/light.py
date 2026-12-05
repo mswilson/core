@@ -143,4 +143,7 @@ class WizBulbEntity(WizToggleEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         await self._device.turn_on(_async_pilot_builder(**kwargs))
-        await self.coordinator.async_request_refresh()
+        # Optimistic on; the bulb pushes full brightness/color shortly. Skipping
+        # the per-bulb getPilot keeps whole-area switching from flooding.
+        self._attr_is_on = True
+        self.async_write_ha_state()

@@ -41,4 +41,5 @@ class WizSocketEntity(WizToggleEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the socket to turn on."""
         await self._device.turn_on(PilotBuilder())
-        await self.coordinator.async_request_refresh()
+        self._attr_is_on = True
+        self.async_write_ha_state()
